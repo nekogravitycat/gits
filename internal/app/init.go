@@ -46,7 +46,7 @@ func Init(ctx context.Context, env *Env, g Global) (*InitResult, error) {
 	}
 
 	m := &domain.Manifest{
-		Version:  domain.SchemaVersion,
+		Version:  domain.BaseSchemaVersion,
 		Defaults: domain.Defaults{Remote: domain.DefaultRemote, Branch: domain.DefaultBranch},
 	}
 	res := &InitResult{ManifestPath: manifestPath}
@@ -146,7 +146,7 @@ func entriesOf(m *domain.Manifest) []ListEntry {
 			Name:    r.Name,
 			Path:    r.EffectivePath(),
 			URL:     r.URL,
-			Branch:  m.EffectiveBranch(r),
+			Branch:  listBranch(m, r),
 			Remote:  m.EffectiveRemote(r),
 			Groups:  r.Groups,
 			NoWrite: r.NoWrite,

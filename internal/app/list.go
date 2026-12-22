@@ -12,7 +12,8 @@ type ListEntry struct {
 	Name        string
 	Path        string
 	URL         string
-	Branch      string
+	Branch      string // empty when pinned
+	Ref         string
 	Remote      string
 	Groups      []string
 	NoWrite     bool
@@ -22,6 +23,14 @@ type ListEntry struct {
 // ListResult is one list run.
 type ListResult struct {
 	Repos []ListEntry
+}
+
+// listBranch is the branch a repo follows; a pinned one follows none.
+func listBranch(m *domain.Manifest, r domain.Repo) string {
+	if r.Pinned() {
+		return ""
+	}
+	return m.EffectiveBranch(r)
 }
 
 // List reports what the manifest declares (spec §7.10). Reads the manifest only -- no directories,
@@ -42,7 +51,8 @@ func List(_ context.Context, env *Env, g Global) (*ListResult, error) {
 			Name:        r.Name,
 			Path:        r.EffectivePath(),
 			URL:         r.URL,
-			Branch:      m.EffectiveBranch(r),
+			Branch:      listBranch(m, r),
+			Ref:         r.Ref,
 			Remote:      m.EffectiveRemote(r),
 			Groups:      r.Groups,
 			NoWrite:     r.NoWrite,

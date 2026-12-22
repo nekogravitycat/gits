@@ -152,7 +152,7 @@ func fetchCanonicals(ctx context.Context, env *Env, g Global, m *domain.Manifest
 	sort.Slice(repos, func(i, j int) bool { return repos[i].Name < repos[j].Name })
 
 	mapRepos(ctx, g.Concurrency(), repos, func(ctx context.Context, r domain.Repo) struct{} {
-		if err := env.Git.Fetch(ctx, env.Dir(r), m.EffectiveRemote(r)); err != nil {
+		if err := fetchRefs(ctx, env, env.Dir(r), m.EffectiveRemote(r), r.Ref); err != nil {
 			env.Log.Warnf("deps --fetch: %s: %v", r.Name, MessageOf(err))
 		}
 		return struct{}{}
@@ -170,6 +170,11 @@ func compareGroup(ctx context.Context, env *Env, m *domain.Manifest, grp *depGro
 	// The group-level baseline is what the canonical repo's manifest entry declares; a pin may
 	// override it below.
 	grp.group.BaselineRef = remote + "/" + m.EffectiveBranch(grp.canonical)
+	pinRef := ""
+	if grp.canonical.Pinned() {
+		pinRef = pinnedBaseline(ctx, env, dir, grp.canonical.Ref)
+		grp.group.BaselineRef = pinRef
+	}
 	if sha, ok, err := env.Git.ResolveRef(ctx, dir, grp.group.BaselineRef); err == nil && ok {
 		grp.group.BaselineSHA = sha
 	}
@@ -179,8 +184,25 @@ func compareGroup(ctx context.Context, env *Env, m *domain.Manifest, grp *depGro
 		branch, source := baselineFor(m, grp, pin.Dependent)
 		pin.BaselineRef = remote + "/" + branch
 		pin.BaselineSource = source
+		if pinRef != "" && source != domain.BaselineDeclared {
+			pin.BaselineRef, pin.BaselineSource = pinRef, domain.BaselineRefPin
+		}
 		comparePin(ctx, env, dir, pin)
 	}
+}
+
+// pinnedBaseline is what a pinned canonical repo offers as a baseline in place of a branch. An
+// unresolvable ref is returned as a tag name, which the comparison reports as missing rather than
+// matching a branch of the same name.
+func pinnedBaseline(ctx context.Context, env *Env, dir, ref string) string {
+	sha, err := resolvePin(ctx, env, dir, ref)
+	if err != nil {
+		return tagRef(ref)
+	}
+	if tag, ok, terr := env.Git.ResolveRef(ctx, dir, tagRef(ref)); terr == nil && ok && tag == sha {
+		return tagRef(ref)
+	}
+	return sha
 }
 
 // baselineFor picks the branch a pin is judged against, in the fixed §7.11 priority: the

@@ -138,6 +138,10 @@ func syncRepo(ctx context.Context, env *Env, g Global, opts SyncOptions, m *doma
 		return skip(r, domain.ErrNotARepo, "directory exists but is not a git repository", "")
 	}
 
+	if r.Pinned() {
+		return syncPinned(ctx, env, g, opts, m, r)
+	}
+
 	if err := env.Git.Fetch(ctx, dir, m.EffectiveRemote(r)); err != nil {
 		return fail(r, err)
 	}
@@ -147,6 +151,20 @@ func syncRepo(ctx context.Context, env *Env, g Global, opts SyncOptions, m *doma
 		return fail(r, err)
 	}
 
+	// Detached at the very commit gits pinned means `ref` has since been removed.
+	if obs.Detached && obs.Dirty.Tracked == 0 {
+		if mark, merr := env.Git.PinMark(ctx, dir); merr == nil && mark != "" && mark == obs.Head {
+			return unpin(ctx, env, g, opts, m, r, obs.Head)
+		}
+	}
+	return followBranch(ctx, env, g, opts, m, r, obs)
+}
+
+// followBranch fast-forwards a fetched repo, or says why it cannot.
+func followBranch(
+	ctx context.Context, env *Env, g Global, opts SyncOptions, m *domain.Manifest, r domain.Repo, obs RepoObservation,
+) RepoResult {
+	dir := env.Dir(r)
 	out := base(r, ActionUpToDate)
 	out.Branch = obs.Branch
 	out.Upstream = obs.Upstream
@@ -206,12 +224,18 @@ func syncRepo(ctx context.Context, env *Env, g Global, opts SyncOptions, m *doma
 		// CRITICAL: not optional by default -- skipping leaves submodule worktrees on the old SHA,
 		// so the build no longer matches the gitlinks just updated (spec §7.3 step 3).
 		if err := env.Git.SubmoduleUpdate(ctx, dir); err != nil {
-			out.Action = ActionFailed
-			out.Code = CodeOf(err)
-			out.Message = "fast-forwarded, but submodule update failed: " + MessageOf(err)
-			out.Hint = inRepo(out.Path, "git submodule update --init --recursive")
+			return submoduleFailure(out, "fast-forwarded", err)
 		}
 	}
+	return out
+}
+
+// submoduleFailure turns a result whose checkout moved into a failure to move its submodules.
+func submoduleFailure(out RepoResult, done string, err error) RepoResult {
+	out.Action = ActionFailed
+	out.Code = CodeOf(err)
+	out.Message = done + ", but submodule update failed: " + MessageOf(err)
+	out.Hint = inRepo(out.Path, "git submodule update --init --recursive")
 	return out
 }
 

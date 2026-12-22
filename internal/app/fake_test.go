@@ -22,6 +22,7 @@ type fakeRepo struct {
 	isRepo bool
 
 	branch   string
+	head     string
 	detached bool
 	upstream string
 	ahead    int
@@ -38,6 +39,12 @@ type fakeRepo struct {
 	commits map[string]bool
 	// counts maps "left...right" to the two-way commit count.
 	counts map[string][2]int
+
+	// pinMark is the recorded pin; orphan marks a HEAD that no ref contains.
+	pinMark string
+	orphan  bool
+	// remoteTags appear in refs once tags are fetched.
+	remoteTags map[string]string
 
 	// fetchErr, mergeErr, pushErr and commitErr inject failures.
 	fetchErr  error
@@ -112,6 +119,7 @@ func (f *fakeGit) Status(_ context.Context, dir string) (app.RepoObservation, er
 	}
 	return app.RepoObservation{
 		Branch:          r.branch,
+		Head:            r.head,
 		Detached:        r.detached,
 		Upstream:        r.upstream,
 		Ahead:           r.ahead,
@@ -160,6 +168,73 @@ func (f *fakeGit) CountAheadBehind(_ context.Context, dir, left, right string) (
 	}
 	c := r.counts[left+"..."+right]
 	return c[0], c[1], nil
+}
+
+func (f *fakeGit) CommitsByPrefix(_ context.Context, dir, prefix string) ([]string, error) {
+	var out []string
+	if r := f.get(dir); r != nil {
+		for sha := range r.commits {
+			if strings.HasPrefix(sha, prefix) {
+				out = append(out, sha)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+func (f *fakeGit) IsReferenced(_ context.Context, dir, _ string) (bool, error) {
+	r := f.get(dir)
+	return r != nil && !r.orphan, nil
+}
+
+func (f *fakeGit) PinMark(_ context.Context, dir string) (string, error) {
+	if r := f.get(dir); r != nil {
+		return r.pinMark, nil
+	}
+	return "", nil
+}
+
+func (f *fakeGit) SetPinMark(_ context.Context, dir, sha string) error {
+	f.record("mark:" + dir)
+	if r := f.get(dir); r != nil {
+		f.mu.Lock()
+		r.pinMark = sha
+		f.mu.Unlock()
+	}
+	return nil
+}
+
+func (f *fakeGit) FetchTags(_ context.Context, dir, _ string) error {
+	f.record("fetch-tags:" + dir)
+	if r := f.get(dir); r != nil {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		for name, sha := range r.remoteTags {
+			r.refs["refs/tags/"+name] = sha
+		}
+	}
+	return nil
+}
+
+func (f *fakeGit) SwitchDetach(_ context.Context, dir, sha string) error {
+	f.record("switch-detach:" + dir)
+	if r := f.get(dir); r != nil {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		r.head, r.detached, r.branch, r.upstream = sha, true, "", ""
+	}
+	return nil
+}
+
+func (f *fakeGit) SwitchBranch(_ context.Context, dir, branch string) error {
+	f.record("switch-branch:" + dir)
+	if r := f.get(dir); r != nil {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		r.detached, r.branch, r.upstream = false, branch, "origin/"+branch
+	}
+	return nil
 }
 
 func (f *fakeGit) BranchContains(_ context.Context, _, _ string) ([]string, error) {
@@ -273,6 +348,11 @@ func (f *fakeFS) ListDirs(string) ([]string, error) {
 }
 
 func (f *fakeFS) ReadFile(path string) ([]byte, error) { return f.files[path], nil }
+
+func (f *fakeFS) RemoveAll(path string) error {
+	delete(f.dirs, path)
+	return nil
+}
 
 func (f *fakeFS) WriteFile(path string, data []byte) error {
 	f.files[path] = data

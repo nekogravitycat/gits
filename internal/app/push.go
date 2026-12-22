@@ -103,6 +103,12 @@ func planPush(m *domain.Manifest, r domain.Repo, st domain.RepoStatus, opts Push
 	out.Upstream = st.Upstream
 	out.Ahead, out.Behind = st.Ahead, st.Behind
 
+	// A pinned repo at rest is detached on purpose: nothing to push, nothing to fix.
+	if r.Pinned() && st.State == domain.StateDetached {
+		out.Message = "pinned " + r.Ref
+		return out
+	}
+
 	switch st.State {
 	case domain.StateMissing, domain.StateNotARepo, domain.StateError:
 		out.Action, out.Code = ActionSkipped, st.Code
@@ -137,6 +143,10 @@ func planPush(m *domain.Manifest, r domain.Repo, st domain.RepoStatus, opts Push
 	case domain.StateClean, domain.StateDirty, domain.StateBehind:
 		// Uncommitted work is irrelevant to pushing; being behind only matters if also ahead --
 		// the diverged case, already handled.
+		return out
+
+	case domain.StateOffRef:
+		// Unreachable: only status derives it.
 		return out
 
 	case domain.StateAhead:

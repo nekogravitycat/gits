@@ -155,6 +155,64 @@ func (a *Adapter) CountAheadBehind(ctx context.Context, dir, left, right string)
 	return ahead, behind, nil
 }
 
+// CommitsByPrefix returns the full SHAs of local commits starting with prefix.
+//
+// CRITICAL: --disambiguate looks only at object names; `rev-parse <prefix>` would let a branch
+// whose name happens to be hex win.
+func (a *Adapter) CommitsByPrefix(ctx context.Context, dir, prefix string) ([]string, error) {
+	out, err := a.runner.git(ctx, dir, "rev-parse", "--disambiguate="+strings.ToLower(prefix))
+	if err != nil {
+		return nil, err
+	}
+	var commits []string
+	for _, sha := range strings.Fields(out) {
+		kind, err := a.runner.git(ctx, dir, "cat-file", "-t", sha)
+		if err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(kind) == "commit" {
+			commits = append(commits, sha)
+		}
+	}
+	return commits, nil
+}
+
+// IsReferenced reports whether any branch, remote-tracking branch or tag contains the commit.
+func (a *Adapter) IsReferenced(ctx context.Context, dir, sha string) (bool, error) {
+	out, err := a.runner.git(ctx, dir, "for-each-ref", "--count=1", "--contains", sha,
+		"--format=%(refname)", "refs/heads", "refs/remotes", "refs/tags")
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(out) != "", nil
+}
+
+// pinKey is the repo-local config entry recording the commit gits detached HEAD at.
+const pinKey = "gits.pinned"
+
+// PinMark returns the commit recorded by SetPinMark, or "" when there is none.
+func (a *Adapter) PinMark(ctx context.Context, dir string) (string, error) {
+	out, code, err := a.runner.gitQuiet(ctx, dir, "config", "--local", "--get", pinKey)
+	if err != nil || code != 0 {
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// SetPinMark records the pinned commit, or removes the record when sha is "".
+func (a *Adapter) SetPinMark(ctx context.Context, dir, sha string) error {
+	if sha != "" {
+		_, err := a.runner.git(ctx, dir, "config", "--local", pinKey, sha)
+		return err
+	}
+	// Exit 5 means there was nothing to unset.
+	_, code, err := a.runner.gitQuiet(ctx, dir, "config", "--local", "--unset", pinKey)
+	if err == nil && code != 0 && code != 5 {
+		return &app.GitError{Code: domain.ErrGit, Args: []string{"config", "--unset", pinKey}}
+	}
+	return err
+}
+
 // BranchContains names the branches containing a commit.
 func (a *Adapter) BranchContains(ctx context.Context, dir, sha string) ([]string, error) {
 	out, code, err := a.runner.gitQuiet(ctx, dir,
@@ -198,6 +256,27 @@ func (a *Adapter) IsIgnored(ctx context.Context, dir, relPath string) (bool, err
 func (a *Adapter) Fetch(ctx context.Context, dir, remote string) error {
 	// --prune stops deleted upstream branches from being reported as real remote-tracking ones.
 	_, err := a.runner.git(ctx, dir, "fetch", "--prune", remote)
+	return err
+}
+
+// FetchTags fetches every tag from the remote.
+//
+// NOTE: never --force. A tag moved upstream is rejected (non-zero exit) and the local one kept,
+// while new tags are still written.
+func (a *Adapter) FetchTags(ctx context.Context, dir, remote string) error {
+	_, err := a.runner.git(ctx, dir, "fetch", "--tags", remote)
+	return err
+}
+
+// SwitchDetach checks out a commit with a detached HEAD.
+func (a *Adapter) SwitchDetach(ctx context.Context, dir, sha string) error {
+	_, err := a.runner.git(ctx, dir, "switch", "--detach", sha)
+	return err
+}
+
+// SwitchBranch checks out a branch, creating it from the remote when only that exists.
+func (a *Adapter) SwitchBranch(ctx context.Context, dir, branch string) error {
+	_, err := a.runner.git(ctx, dir, "switch", branch)
 	return err
 }
 

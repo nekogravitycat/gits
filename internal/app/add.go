@@ -36,10 +36,16 @@ func Add(_ context.Context, env *Env, _ Global, opts AddOptions) (*AddResult, er
 			WithHint("gits add %s --url <url>", opts.Repo.Name)
 	}
 
+	// Checked before writing: an entry that fails validation would leave the manifest unloadable.
+	if err := domain.ValidateRef(opts.Repo); err != nil {
+		return nil, Usagef(domain.ErrManifest, "repo %q: %v", opts.Repo.Name, err)
+	}
+
 	m, err := env.LoadManifest()
 	if err != nil {
 		return nil, err
 	}
+	version := m.Version
 
 	if existing, found := m.Find(opts.Repo.Name); found && !opts.Update {
 		if !sameEntry(existing, opts.Repo) {
@@ -60,13 +66,17 @@ func Add(_ context.Context, env *Env, _ Global, opts AddOptions) (*AddResult, er
 		return nil, err
 	}
 	stored, _ := m.Find(opts.Repo.Name)
+	if m.Version > version {
+		env.Log.Warnf("%s is now version %d: upgrade gits on every machine", ManifestName, m.Version)
+	}
 
 	return &AddResult{
 		Repo: ListEntry{
 			Name:        stored.Name,
 			Path:        stored.EffectivePath(),
 			URL:         stored.URL,
-			Branch:      m.EffectiveBranch(stored),
+			Branch:      listBranch(m, stored),
+			Ref:         stored.Ref,
 			Remote:      m.EffectiveRemote(stored),
 			Groups:      stored.Groups,
 			NoWrite:     stored.NoWrite,
@@ -84,7 +94,7 @@ func sameEntry(a, b domain.Repo) bool {
 	if a.URL != b.URL || a.EffectivePath() != b.EffectivePath() || a.NoWrite != b.NoWrite {
 		return false
 	}
-	if a.Branch != b.Branch || a.Remote != b.Remote || a.Description != b.Description {
+	if a.Branch != b.Branch || a.Ref != b.Ref || a.Remote != b.Remote || a.Description != b.Description {
 		return false
 	}
 	if len(a.Groups) != len(b.Groups) {

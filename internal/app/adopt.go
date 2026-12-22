@@ -104,7 +104,7 @@ func Adopt(ctx context.Context, env *Env, g Global, opts AdoptOptions) (*AdoptRe
 			Name:    entry.Name,
 			Path:    entry.EffectivePath(),
 			URL:     entry.URL,
-			Branch:  m.EffectiveBranch(entry),
+			Branch:  listBranch(m, entry),
 			Remote:  m.EffectiveRemote(entry),
 			Groups:  entry.Groups,
 			NoWrite: entry.NoWrite,

@@ -68,7 +68,7 @@ func (s Style) Symbol(state domain.RepoState) string {
 		return s.paint(ansiCyan, s.pick("↑", "^"))
 	case domain.StateBehind:
 		return s.paint(ansiBlue, s.pick("↓", "v"))
-	case domain.StateDiverged, domain.StateDetached, domain.StateNoUpstream:
+	case domain.StateDiverged, domain.StateDetached, domain.StateNoUpstream, domain.StateOffRef:
 		return s.paint(ansiYellow, s.pick("⚠", "!"))
 	case domain.StateMissing, domain.StateNotARepo, domain.StateError:
 		return s.paint(ansiRed, s.pick("✗", "x"))

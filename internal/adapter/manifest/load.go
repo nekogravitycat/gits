@@ -102,6 +102,7 @@ func parseManifest(content []byte, path string) (*domain.Manifest, error) {
 	if d := field(root, "defaults"); d != nil {
 		m.Defaults.Remote = scalar(field(d, "remote"))
 		m.Defaults.Branch = scalar(field(d, "branch"))
+		m.Defaults.RefDeclared = field(d, "ref") != nil
 	}
 
 	repos := field(root, "repos")
@@ -126,6 +127,16 @@ func parseManifest(content []byte, path string) (*domain.Manifest, error) {
 			Branch:      scalar(field(entry, "branch")),
 			Remote:      scalar(field(entry, "remote")),
 			Description: scalar(field(entry, "description")),
+		}
+		if ref := field(entry, "ref"); ref != nil {
+			if ref.Kind != yaml.ScalarNode {
+				return nil, fieldError(path, ref, "ref must be a tag name or commit SHA")
+			}
+			r.RefDeclared = true
+			// Value is the text as written, so an all-digit SHA is not reformatted as a number.
+			if ref.Tag != "!!null" {
+				r.Ref = ref.Value
+			}
 		}
 		if g := field(entry, "groups"); g != nil {
 			if err := g.Decode(&r.Groups); err != nil {

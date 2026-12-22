@@ -89,6 +89,9 @@ func (*OS) ReadFile(path string) ([]byte, error) {
 	return data, nil
 }
 
+// RemoveAll deletes a directory tree, including git's read-only object files.
+func (*OS) RemoveAll(path string) error { return os.RemoveAll(path) }
+
 // WriteFile writes a file, creating parent directories as needed.
 func (*OS) WriteFile(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

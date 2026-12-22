@@ -70,6 +70,7 @@ type repoDoc struct {
 	Exists          bool           `json:"exists"`
 	Branch          string         `json:"branch,omitempty"`
 	DefaultBranch   string         `json:"defaultBranch,omitempty"`
+	Ref             string         `json:"ref,omitempty"`
 	OnDefaultBranch *bool          `json:"onDefaultBranch,omitempty"`
 	Upstream        string         `json:"upstream,omitempty"`
 	Ahead           *int           `json:"ahead,omitempty"`
@@ -148,6 +149,7 @@ func repoDocs(statuses []domain.RepoStatus) []repoDoc {
 			Exists:          s.Exists,
 			Branch:          s.Branch,
 			DefaultBranch:   s.DefaultBranch,
+			Ref:             s.Ref,
 			Upstream:        s.Upstream,
 			SubmodulesClean: s.SubmodulesClean,
 			NoWrite:         s.NoWrite,
@@ -156,9 +158,11 @@ func repoDocs(statuses []domain.RepoStatus) []repoDoc {
 			Hint:            s.Hint,
 		}
 		if s.IsRepo {
-			ahead, behind := s.Ahead, s.Behind
-			onDefault := s.OnDefaultBranch
-			d.Ahead, d.Behind, d.OnDefaultBranch = &ahead, &behind, &onDefault
+			if s.Ref == "" {
+				ahead, behind := s.Ahead, s.Behind
+				onDefault := s.OnDefaultBranch
+				d.Ahead, d.Behind, d.OnDefaultBranch = &ahead, &behind, &onDefault
+			}
 			d.Dirty = &dirtyDoc{Tracked: s.Dirty.Tracked, Untracked: s.Dirty.Untracked}
 		}
 		docs = append(docs, d)
@@ -328,7 +332,8 @@ type listEntryDoc struct {
 	Name        string   `json:"name"`
 	Path        string   `json:"path"`
 	URL         string   `json:"url"`
-	Branch      string   `json:"branch"`
+	Branch      string   `json:"branch,omitempty"`
+	Ref         string   `json:"ref,omitempty"`
 	Remote      string   `json:"remote"`
 	Groups      []string `json:"groups,omitempty"`
 	NoWrite     bool     `json:"noWrite,omitempty"`
@@ -349,7 +354,7 @@ func listEntryDocs(entries []app.ListEntry) []listEntryDoc {
 	docs := make([]listEntryDoc, 0, len(entries))
 	for _, e := range entries {
 		docs = append(docs, listEntryDoc{
-			Name: e.Name, Path: e.Path, URL: e.URL, Branch: e.Branch, Remote: e.Remote,
+			Name: e.Name, Path: e.Path, URL: e.URL, Branch: e.Branch, Ref: e.Ref, Remote: e.Remote,
 			Groups: e.Groups, NoWrite: e.NoWrite, Description: e.Description,
 		})
 	}

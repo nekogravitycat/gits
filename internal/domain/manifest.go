@@ -1,15 +1,24 @@
 package domain
 
 import (
+	"errors"
 	"fmt"
 	"path"
 	"sort"
 	"strings"
 )
 
-// SchemaVersion is the manifest structure version this build understands (spec §5.3).
-// CRITICAL: a manifest declaring a higher version is refused, not guessed at.
-const SchemaVersion = 1
+// Manifest structure versions (spec §5.3).
+// CRITICAL: a manifest declaring a version above SchemaVersion is refused, not guessed at.
+const (
+	// SchemaVersion is the newest version this build understands.
+	SchemaVersion = 2
+	// BaseSchemaVersion is what `gits init` writes, and the only version of gits.local.yaml.
+	BaseSchemaVersion = 1
+	// RefSchemaVersion is the version a manifest must declare to use `ref`. An older gits ignores
+	// the unknown key and would follow the branch, so it has to refuse the file instead.
+	RefSchemaVersion = 2
+)
 
 // Default values applied when the manifest omits them (spec §5.2).
 const (
@@ -36,6 +45,12 @@ type Repo struct {
 	NoWrite     bool
 	Description string
 
+	// Ref pins the checkout to a tag or commit SHA (spec §5.7). Mutually exclusive with Branch.
+	Ref string
+	// RefDeclared records that the entry carried a ref key, so an empty one is an error rather
+	// than silently unpinned.
+	RefDeclared bool
+
 	// URLDeclared records that the entry carried a url key, even an empty one, so `gits init` can
 	// write a URL-less to-do entry (§7.7): a missing key is a structural error, a blank value an
 	// unfinished entry only URL-needing commands flag.
@@ -61,6 +76,8 @@ type Manifest struct {
 type Defaults struct {
 	Remote string
 	Branch string
+	// RefDeclared records a `ref` key under defaults, which validation rejects.
+	RefDeclared bool
 }
 
 // EffectiveRemote returns the remote name to use for this entry.
@@ -85,6 +102,45 @@ func (m *Manifest) EffectiveBranch(r Repo) string {
 		return m.Defaults.Branch
 	}
 	return DefaultBranch
+}
+
+// Pinned reports whether the entry is held at a ref instead of following a branch.
+func (r Repo) Pinned() bool { return r.Ref != "" }
+
+// ValidateRef applies the per-entry `ref` rules (spec §5.7). `gits add` calls it before writing,
+// so it cannot produce a manifest that the next load refuses.
+//
+// NOTE: whether the value is a tag or a SHA (and not a branch) can only be answered by the
+// repository; this rejects what neither can be, including revision syntax such as v1~2.
+func ValidateRef(r Repo) error {
+	if !r.RefDeclared && r.Ref == "" {
+		return nil
+	}
+	switch {
+	case r.Ref == "":
+		return errors.New("ref must be a tag name or commit SHA, not empty")
+	case r.Branch != "":
+		return errors.New("'ref' and 'branch' are mutually exclusive")
+	case r.IsRoot():
+		return errors.New("the workspace root repo cannot use 'ref'")
+	case strings.HasPrefix(r.Ref, "-") || strings.ContainsAny(r.Ref, " \t\r\n~^:?*[\\") ||
+		strings.Contains(r.Ref, "..") || strings.Contains(r.Ref, "@{"):
+		return fmt.Errorf("ref %q is not a valid tag name or commit SHA", r.Ref)
+	}
+	return nil
+}
+
+// IsCommitPrefix reports whether s can be read as a commit SHA: at least 7 hex digits.
+func IsCommitPrefix(s string) bool {
+	if len(s) < 7 || len(s) > 64 {
+		return false
+	}
+	for _, c := range s {
+		if !strings.ContainsRune("0123456789abcdefABCDEF", c) {
+			return false
+		}
+	}
+	return true
 }
 
 // EffectivePath returns the entry's workspace-relative path in slash form.
@@ -176,8 +232,11 @@ func (m *Manifest) Validate(file string) error {
 		return fail(0, "manifest version %d is newer than this build supports (%d); upgrade gits",
 			m.Version, SchemaVersion)
 	}
-	if m.Version < SchemaVersion {
-		return fail(0, "unsupported manifest version %d (expected %d)", m.Version, SchemaVersion)
+	if m.Version < BaseSchemaVersion {
+		return fail(0, "unsupported manifest version %d (expected %d)", m.Version, BaseSchemaVersion)
+	}
+	if m.Defaults.RefDeclared {
+		return fail(0, "defaults cannot use 'ref'; set it on individual repos")
 	}
 
 	names := map[string]int{}
@@ -211,6 +270,13 @@ func (m *Manifest) Validate(file string) error {
 			return fail(r.Line, "repo %q resolves to path %q, already used at line %d", r.Name, p, prev)
 		}
 		paths[p] = r.Line
+
+		if err := ValidateRef(r); err != nil {
+			return fail(r.Line, "repo %q: %v", r.Name, err)
+		}
+		if r.Pinned() && m.Version < RefSchemaVersion {
+			return fail(r.Line, "repo %q uses 'ref', which requires 'version: %d'", r.Name, RefSchemaVersion)
+		}
 	}
 	return nil
 }

@@ -131,7 +131,7 @@ repos:
 **標準排版**：`gits` 寫出的 manifest 一律採用同一種排版，`gits fmt` 也把手改過的檔案還原成它。這不只是好看：排版固定，`gits.yaml` 的 diff 才只會出現真正的內容變動。
 
 - 頂層鍵依序為 `version`、`defaults`、`repos`；`defaults` 內依序為 `remote`、`branch`。
-- 每個 `repos` 條目的欄位依序為 `name`、`path`、`url`、`branch`、`remote`、`groups`、`no-write`、`description`——先是身分（叫什麼、在哪、從哪來），再來是 git 參數，最後是給人看的說明。此版本不認得的鍵**保留**並排在已知鍵之後。
+- 每個 `repos` 條目的欄位依序為 `name`、`path`、`url`、`branch`、`ref`、`remote`、`groups`、`no-write`、`description`——先是身分（叫什麼、在哪、從哪來），再來是 git 參數，最後是給人看的說明。此版本不認得的鍵**保留**並排在已知鍵之後。
 - 條目之間空一行。十八個條目擠成一整塊時，肉眼很難看出一個條目在哪裡結束。
 - `groups` 寫成單行的 `[game, platform]`；但若其中帶有註解則維持多行，因為單行形式沒有地方放註解。
 - 註解一律保留，並跟著它所描述的條目一起移動。
@@ -140,13 +140,14 @@ repos:
 
 | 欄位 | 型別 | 必填 | 預設 | 說明 |
 | --- | --- | --- | --- | --- |
-| `version` | int | 是 | — | manifest 結構版本。v1 固定為 `1`。遇到更高版本時 `gits` 應拒絕執行並提示升級。 |
+| `version` | int | 是 | — | manifest 結構版本，`1` 或 `2`。使用 `ref` 的 manifest 必須是 `2`（見 §5.7）。遇到更高版本時 `gits` 應拒絕執行並提示升級。 |
 | `defaults.remote` | string | 否 | `origin` | 所有 repo 的預設 remote 名稱。 |
 | `defaults.branch` | string | 否 | `main` | 所有 repo 的預設分支。 |
 | `repos[].name` | string | 是 | — | 唯一識別字，同時是預設目錄名稱。 |
 | `repos[].url` | string | 是 | — | clone 用的 URL。 |
 | `repos[].path` | string | 否 | 同 `name` | 相對於 workspace 根目錄的路徑。`"."` 代表根 repo。 |
-| `repos[].branch` | string | 否 | `defaults.branch` | **語義為「預設分支」**：僅用於 `clone` 時指定 checkout 目標、`status` 判斷「目前在別的分支上」的對照基準、以及 `deps` 的比較基準（見 §7.11）。`gits` **永不自動切換分支**——在 feature 分支上工作是常態，不是錯誤。 |
+| `repos[].branch` | string | 否 | `defaults.branch` | **語義為「預設分支」**：僅用於 `clone` 時指定 checkout 目標、`status` 判斷「目前在別的分支上」的對照基準、以及 `deps` 的比較基準（見 §7.11）。`gits` **不會自動切換分支**——在 feature 分支上工作是常態，不是錯誤。唯一例外是解除 `ref`（§5.7）。 |
+| `repos[].ref` | string | 否 | — | 固定在某個 tag 或 commit SHA，見 §5.7。與 `branch` 互斥。 |
 | `repos[].remote` | string | 否 | `defaults.remote` | 該 repo 的 remote 名稱。 |
 | `repos[].groups` | []string | 否 | `[]` | 群組標籤。 |
 | `repos[].no-write` | bool | 否 | `false` | 見 §4 的定義。 |
@@ -203,6 +204,45 @@ overrides:
 - `path` 不得逃出 workspace 根目錄（不允許 `..` 或絕對路徑）；`"."` 是唯一的特例。
 - 至多一筆 `path: "."`。
 - `gits.local.yaml` 的每個 `overrides[].name` 都能對應到 `gits.yaml` 中的條目。
+
+### 5.7 固定版本：`ref`
+
+有些唯讀的相依 repo 必須停在舊版。`ref` 讓這件事記在清單裡、跟著同步到其他機器，而且不被 `status` 當成異常。
+
+```yaml
+version: 2
+repos:
+  - name: distributed-lobby-server
+    url: https://git.example.com/distributed-lobby-server.git
+    ref: v1.3.0
+    no-write: true
+```
+
+**值**
+
+- tag 名稱或 commit SHA（至少 7 碼）。同一字串兩者都符合時，以 tag 為準。
+- 不接受分支名稱。不支援版本範圍（例如 `v1.x`）。
+- 與 `branch` 互斥；有 `ref` 時忽略 `defaults.branch`。
+- 根 repo（`path: "."`）與 `defaults` 不可使用。
+- `gits.local.yaml` 不能覆寫 `ref`。
+
+**版本**：使用 `ref` 的 manifest 必須宣告 `version: 2`。舊版 `gits` 會忽略不認得的 `ref` 鍵、照樣跟隨分支，因此要讓它直接拒絕讀取。沒用到 `ref` 的 manifest 維持 `version: 1`。`gits add --ref` 會自動升版並提示。
+
+**同步**（`sync`／`up`）
+
+1. `git fetch --prune`；本地沒有同名 tag 時再抓一次全部 tag（不在任何分支上的 tag，一般 fetch 抓不到）。
+2. HEAD 已在 `ref` 上：不動作。
+3. 否則 `git switch --detach`，再更新 submodule。
+4. 下列情況跳過並回報，不做任何修改：已追蹤檔案有改動（`E_DIRTY`）；目前是 detached HEAD 且上面有任何分支或 tag 都不包含的 commit（`E_DETACHED`）。
+5. 找不到 `ref`（`E_REF_NOT_FOUND`）或短 SHA 不唯一（`E_REF_AMBIGUOUS`）：回報失敗，不退回 `branch`。
+
+已存在於本地的 tag 不會重抓：上游移動同名 tag 時，本地維持原狀。
+
+**clone**：clone 後切到 `ref`（detached），再初始化 submodule。`ref` 無法 checkout 時刪除剛建立的目錄——留下一份停在預設分支的 checkout，等於悄悄退回了要避開的版本。
+
+**解除固定**：移除 `ref` 後，下一次 `sync`／`up` 切回 `branch`（沿用第 4 步的跳過條件）。為了分辨「`gits` 固定的 detached HEAD」與「使用者自己 detach 的」（後者仍依 §7.3 跳過），`gits` 在固定時於該 repo 的 local git config 寫入 `gits.pinned=<sha>`，只有 HEAD 仍停在這個 commit 時才自動切回。
+
+**deps**：固定住的本尊沒有分支可比；依賴方未在 `.gitmodules` 宣告 `branch` 時，以本尊的 `ref` 為基準。
 
 ---
 
@@ -295,11 +335,11 @@ overrides:
 
 1. **每個 repo 都有一個單一的 `state` 列舉**，agent 可直接分支，不必自己從五個布林值推導。原始欄位（`ahead`／`behind`／`dirty`）永遠同時存在，所以完整資訊不會遺失。
 
-   `state` 的值：`clean`｜`dirty`｜`ahead`｜`behind`｜`diverged`｜`detached`｜`no-upstream`｜`missing`｜`not-a-repo`｜`error`
+   `state` 的值：`clean`｜`dirty`｜`ahead`｜`behind`｜`diverged`｜`detached`｜`no-upstream`｜`off-ref`｜`missing`｜`not-a-repo`｜`error`
 
    一個 repo 可能同時髒又落後。`state` 取**最需要人處理的那一項**，優先序由高到低固定為：
 
-   `error` > `not-a-repo` > `missing` > `detached` > `no-upstream` > `diverged` > `dirty` > `behind` > `ahead` > `clean`
+   `error` > `not-a-repo` > `missing` > `detached` > `no-upstream` > `off-ref` > `diverged` > `dirty` > `behind` > `ahead` > `clean`
 
 2. **輸出必須有決定性。** 欄位順序固定、repo 順序照 manifest、**不含時間戳與耗時**（`-v` 時才寫入 stderr）。前後跑兩次做 diff 是常見用法，任何噪音都會讓 diff 失效。
 
@@ -329,6 +369,9 @@ overrides:
 | `E_NO_WORKSPACE` | 找不到 `gits.yaml` | 否 |
 | `E_NEEDS_YES` | 非互動環境需要 `--yes` | 否 |
 | `E_MAX_REPOS` | 計畫影響的 repo 數超過 `--max-repos` | 否 |
+| `E_OFF_REF` | 固定版本的 repo，HEAD 不在 `ref` 上 | 否（先 `gits sync`） |
+| `E_REF_NOT_FOUND` | `ref` 不是已知的 tag 或 commit SHA | 否 |
+| `E_REF_AMBIGUOUS` | 短 SHA 符合多個 commit | 否 |
 
 `E_AUTH` 與 `E_NETWORK` 必須確實分開：**網路錯誤該重試，認證錯誤重試只會把 agent 的預算燒光。**
 
@@ -498,13 +541,21 @@ data may be stale (offline); add --fetch for live status
 
 `⚠` 分支偏離**只是標示，不是錯誤**——在 feature 分支上工作是常態。
 
+**固定版本的 repo**（§5.7）不比較任何分支，也不計算 ahead／behind，只用本地資料判斷：
+
+- HEAD 在 `ref` 上且工作區乾淨：`state` 為 `clean`，顯示 `pinned <ref>`，不影響 `--exit-code`。
+- 工作區有修改：`dirty`。**即使是 `no-write` 也計入摘要**——這些改動會擋住下一次切換版本。
+- HEAD 不在 `ref` 上，或本地解析不到 `ref`：`off-ref`，計入 need attention 並附處理指令。
+
+`--json` 的 repo 條目多一個 `ref` 欄位，且省略 `defaultBranch`／`onDefaultBranch`／`ahead`／`behind`。
+
 ### 7.3 `gits sync`
 
 把整組 repo 拉到最新。策略保守：**絕不碰未提交的改動，絕不製造衝突。**
 
 若 manifest 含根 repo，**根 repo 先同步、然後重新載入 manifest**，再處理其餘 repo（理由同 §7.1）。
 
-對每個 repo（**包含 `no-write`**，因為拉取對遠端而言是唯讀操作）：
+對每個 repo（**包含 `no-write`**，因為拉取對遠端而言是唯讀操作）。設了 `ref` 的 repo 改走 §5.7，其餘：
 
 1. `git fetch --prune <remote>`。
 2. 判斷本地狀態，依下表處置：
@@ -618,7 +669,7 @@ gits commit -r arcade-server -m "feat: seat state sync" -y --json
 
 - 計算差集：manifest 有 × 本機無（`disabled` 的不算）。
 - 先列出將 clone 的清單並要求確認（`-y` 略過）。
-- 逐一 `git clone --branch <branch> <url> <path>`，並行執行。
+- 逐一 `git clone --branch <branch> <url> <path>`，並行執行。設了 `ref` 的 repo 見 §5.7。
 - clone 完成後，若有 `.gitmodules` 則執行 `git submodule update --init --recursive`。
 - 目錄已存在但不是 git repo → 跳過並警告（`E_NOT_A_REPO`），不覆寫。
 - 個別失敗不中斷其他；結尾列出失敗清單與代號（`E_AUTH` 與 `E_NETWORK` 分開，見 §6.6）。
@@ -669,7 +720,7 @@ gits commit -r arcade-server -m "feat: seat state sync" -y --json
 登記單一 repo 條目。零互動、可腳本化——**這是 agent 與腳本新增 repo 的正式入口**，避免任何人直接編輯 `gits.yaml`（§5.1）。
 
 ```
-gits add <name> --url <url> [--path <p>] [--branch <b>] [--group-tag <g>]... [--no-write] [--description <d>]
+gits add <name> --url <url> [--path <p>] [--branch <b> | --ref <r>] [--group-tag <g>]... [--no-write] [--description <d>]
 ```
 
 - 條目已存在且內容相同 → no-op，退出碼 `0`。

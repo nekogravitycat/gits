@@ -321,6 +321,7 @@ func newAddCommand(ctx context.Context, newRuntime runtimeFactory, setExit exitS
 		url         string
 		path        string
 		branch      string
+		ref         string
 		remote      string
 		groups      []string
 		noWrite     bool
@@ -344,6 +345,8 @@ func newAddCommand(ctx context.Context, newRuntime runtimeFactory, setExit exitS
 						URL:         url,
 						Path:        path,
 						Branch:      branch,
+						Ref:         ref,
+						RefDeclared: cmd.Flags().Changed("ref"),
 						Remote:      remote,
 						Groups:      groups,
 						NoWrite:     noWrite,
@@ -366,6 +369,7 @@ func newAddCommand(ctx context.Context, newRuntime runtimeFactory, setExit exitS
 	cmd.Flags().StringVar(&url, "url", "", "clone URL (required)")
 	cmd.Flags().StringVar(&path, "path", "", "workspace-relative path (default: the name)")
 	cmd.Flags().StringVar(&branch, "branch", "", "default branch (default: defaults.branch)")
+	cmd.Flags().StringVar(&ref, "ref", "", "pin to a tag or commit SHA (not with --branch)")
 	cmd.Flags().StringVar(&remote, "remote", "", "remote name (default: defaults.remote)")
 	cmd.Flags().StringArrayVar(&groups, "group-tag", nil, "group label (repeatable)")
 	cmd.Flags().BoolVar(&noWrite, "no-write", false, "exclude from every write command")

@@ -39,8 +39,8 @@ func (m *Manifest) Apply(ov *LocalOverrides, file string) error {
 		return &ManifestError{File: file, Line: line, Msg: fmt.Sprintf(format, args...)}
 	}
 
-	if ov.Version != 0 && ov.Version != SchemaVersion {
-		return fail(0, "unsupported version %d (expected %d)", ov.Version, SchemaVersion)
+	if ov.Version != 0 && ov.Version != BaseSchemaVersion {
+		return fail(0, "unsupported version %d (expected %d)", ov.Version, BaseSchemaVersion)
 	}
 
 	seen := map[string]int{}

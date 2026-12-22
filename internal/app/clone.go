@@ -109,12 +109,20 @@ func CloneOf(ctx context.Context, env *Env, g Global, opts CloneOptions, m *doma
 func cloneRepo(ctx context.Context, env *Env, g Global, opts CloneOptions, m *domain.Manifest, r domain.Repo) RepoResult {
 	out := base(r, ActionUpdated)
 	out.URL = r.URL
-	out.Branch = m.EffectiveBranch(r)
+	if !r.Pinned() {
+		out.Branch = m.EffectiveBranch(r)
+	}
 
 	if g.DryRun {
 		out.Action = ActionPlanned
 		out.Message = "would clone " + r.URL
+		if r.Pinned() {
+			out.Message += " at " + r.Ref
+		}
 		return out
+	}
+	if r.Pinned() {
+		return clonePinned(ctx, env, opts, r, out)
 	}
 
 	if err := env.Git.Clone(ctx, r.URL, env.Dir(r), out.Branch, !opts.NoSubmodules); err != nil {
@@ -123,6 +131,39 @@ func cloneRepo(ctx context.Context, env *Env, g Global, opts CloneOptions, m *do
 		return fail(r, err)
 	}
 	out.Message = "cloned"
+	return out
+}
+
+// clonePinned clones and detaches at the ref.
+//
+// CRITICAL: if the ref cannot be checked out the new directory is removed. Leaving it on the
+// default branch would hand the build the version the pin exists to avoid. CloneOf only gets here
+// for a path that did not exist.
+func clonePinned(ctx context.Context, env *Env, opts CloneOptions, r domain.Repo, out RepoResult) RepoResult {
+	dir := env.Dir(r)
+	// Submodules wait until after the switch: the default branch may declare different ones.
+	if err := env.Git.Clone(ctx, r.URL, dir, "", false); err != nil {
+		return fail(r, err)
+	}
+
+	target, err := resolvePin(ctx, env, dir, r.Ref)
+	if err == nil {
+		err = env.Git.SwitchDetach(ctx, dir, target)
+	}
+	if err != nil {
+		if rerr := env.FS.RemoveAll(dir); rerr != nil {
+			env.Log.Warnf("%s: could not remove the unfinished clone: %v", r.Name, rerr)
+		}
+		return fail(r, err)
+	}
+	markPin(ctx, env, r, target)
+	out.Message = "cloned at " + r.Ref
+
+	if !opts.NoSubmodules {
+		if err := env.Git.SubmoduleUpdate(ctx, dir); err != nil {
+			return submoduleFailure(out, out.Message, err)
+		}
+	}
 	return out
 }
 

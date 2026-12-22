@@ -30,6 +30,7 @@ const (
 	BaselineDeclared BaselineSource = "declared" // submodule.<name>.branch in .gitmodules.
 	BaselineManifest BaselineSource = "manifest" // canonical repo's branch in gits.yaml.
 	BaselineDefaults BaselineSource = "defaults" // defaults.branch.
+	BaselineRefPin   BaselineSource = "ref"      // canonical repo's `ref` in gits.yaml.
 )
 
 // Pin is one dependent repo's dependency on one canonical repo.

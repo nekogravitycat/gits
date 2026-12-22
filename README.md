@@ -150,7 +150,7 @@ local remote-tracking refs and are labelled as possibly stale. Pass `--fetch` fo
 
 Colour and symbols degrade to plain ASCII when output is not a terminal, when `NO_COLOR` is set, or
 with `--plain`. Being on a feature branch is marked (`default is main`) but is never an error —
-`gits` never switches branches for you.
+`gits` only switches branches when you remove a [`ref`](#pinning-a-repo-with-ref).
 
 Two quirks worth knowing:
 
@@ -247,13 +247,14 @@ repos:
 
 | Field | Required | Default | Meaning |
 | --- | --- | --- | --- |
-| `version` | yes | — | Manifest format version. Currently `1`. |
+| `version` | yes | — | Manifest format version: `1`, or `2` when any repo uses `ref`. |
 | `defaults.remote` | no | `origin` | Remote name for every repo. |
 | `defaults.branch` | no | `main` | Default branch for every repo. |
 | `repos[].name` | yes | — | Unique identifier, and the directory name unless `path` says otherwise. |
 | `repos[].url` | yes | — | Clone URL. |
 | `repos[].path` | no | `name` | Workspace-relative path. `"."` marks the root repo. |
-| `repos[].branch` | no | `defaults.branch` | The repo's *default* branch — used when cloning, as the reference point for "you are on another branch", and as the dependency baseline. Never used to switch branches. |
+| `repos[].branch` | no | `defaults.branch` | The repo's *default* branch — used when cloning, as the reference point for "you are on another branch", and as the dependency baseline. Only used to switch branches when a `ref` is removed. |
+| `repos[].ref` | no | — | Pin to a tag or commit SHA. See [Pinning a repo](#pinning-a-repo-with-ref). |
 | `repos[].remote` | no | `defaults.remote` | Remote name. |
 | `repos[].groups` | no | `[]` | Labels for `-g` filtering. A repo may belong to several. |
 | `repos[].no-write` | no | `false` | Exclude from every write command. |
@@ -262,6 +263,29 @@ repos:
 **`gits` is the only writer of `gits.yaml`.** Use `gits add` rather than editing the file from a
 script: writes go through a node-level YAML API so your comments survive, and entries are inserted in
 `name` order because two machines each *appending* a repo produce a guaranteed merge conflict.
+
+### Pinning a repo with `ref`
+
+```yaml
+version: 2
+repos:
+  - name: distributed-lobby-server
+    url: https://git.example.com/distributed-lobby-server.git
+    ref: v1.3.0          # a tag, or a commit SHA of at least 7 characters
+    no-write: true
+```
+
+`clone`, `sync` and `up` hold the repo at that ref with a detached HEAD, submodules included, and
+`status` shows it as `pinned v1.3.0` rather than as a problem. Change `ref` and the next sync moves
+there; remove it and the next sync returns to the branch. Uncommitted changes, or commits that no
+branch or tag contains, are never discarded: the repo is skipped and reported.
+
+- `ref` cannot be combined with `branch`, used under `defaults`, or set on the workspace root repo.
+  Branch names and version ranges are not accepted.
+- It requires `version: 2`, so that an older `gits` refuses the file instead of silently following
+  `main`. Upgrade every machine first. `gits add <name> --url <url> --ref <ref>` raises the version
+  for you.
+- A tag that upstream moves is not moved locally.
 
 ### `no-write` is a boundary, not a permission
 
@@ -360,9 +384,9 @@ the error path.
 Guarantees worth relying on:
 
 - **One `state` per repo**, so you branch on a single value: `clean` · `dirty` · `ahead` · `behind` ·
-  `diverged` · `detached` · `no-upstream` · `missing` · `not-a-repo` · `error`. A repo can be both
+  `diverged` · `detached` · `no-upstream` · `off-ref` · `missing` · `not-a-repo` · `error`. A repo can be both
   dirty and behind; `state` reports whichever needs a human first, in the fixed priority `error` >
-  `not-a-repo` > `missing` > `detached` > `no-upstream` > `diverged` > `dirty` > `behind` > `ahead` >
+  `not-a-repo` > `missing` > `detached` > `no-upstream` > `off-ref` > `diverged` > `dirty` > `behind` > `ahead` >
   `clean`. The raw `ahead`, `behind` and `dirty` fields are always present too.
 - **Deterministic output.** Fixed field order, repo order following the manifest, no timestamps or
   durations anywhere on stdout. Diffing two runs is a supported workflow.
@@ -400,6 +424,9 @@ means never changes. Most failures also carry a `hint`: one command you can run 
 | `E_NO_WORKSPACE` | no `gits.yaml` found | no |
 | `E_NEEDS_YES` | confirmation needed in a non-interactive environment | no |
 | `E_MAX_REPOS` | the plan exceeds `--max-repos` | no |
+| `E_OFF_REF` | a pinned repo is not at its `ref` | no (run `gits sync`) |
+| `E_REF_NOT_FOUND` | `ref` is not a known tag or commit SHA | no |
+| `E_REF_AMBIGUOUS` | a short SHA matches several commits | no |
 
 ### Exit codes
 
@@ -462,7 +489,8 @@ directory for `gits.yaml`, the same way git finds `.git`.
 ## What gits deliberately does not do
 
 - **It does not replace git.** No wrappers for branch, merge, rebase, stash or tag.
-- **It never switches branches for you.** Working on a feature branch is normal, not a mistake.
+- **It does not switch branches on its own.** Working on a feature branch is normal, not a mistake.
+  Only `ref` changes what is checked out.
 - **It does not manage submodule lifecycles.** It reads `.gitmodules` and gitlinks for dependency
   information; the only writes are the `submodule update` after a clone or fast-forward.
 - **No force push, no automatic conflict resolution, no `--no-verify`.** Hooks always run; a failing

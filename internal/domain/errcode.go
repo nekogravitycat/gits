@@ -24,6 +24,12 @@ const (
 	ErrNeedsYes    ErrCode = "E_NEEDS_YES"
 	ErrMaxRepos    ErrCode = "E_MAX_REPOS"
 	ErrGit         ErrCode = "E_GIT"
+	// ErrOffRef: a pinned repo's HEAD is not at its ref.
+	ErrOffRef ErrCode = "E_OFF_REF"
+	// ErrRefNotFound: the ref is neither a tag nor a commit SHA known to the repo.
+	ErrRefNotFound ErrCode = "E_REF_NOT_FOUND"
+	// ErrRefAmbiguous: a short SHA matches more than one commit.
+	ErrRefAmbiguous ErrCode = "E_REF_AMBIGUOUS"
 	// ErrInterrupted marks a repo mapRepos never got to start because the run was cancelled
 	// (SIGINT) while it was still waiting for a concurrency slot.
 	ErrInterrupted ErrCode = "E_INTERRUPTED"

@@ -44,6 +44,10 @@ type RepoStatus struct {
 	// NOTE: when false the ahead/behind pair may be stale (spec §6.9).
 	Fetched bool
 
+	// Ref is the manifest's pin. When set, status carries no branch comparison: DefaultBranch,
+	// Upstream, Ahead and Behind stay empty.
+	Ref string
+
 	State   RepoState
 	Code    ErrCode
 	Message string
@@ -60,6 +64,10 @@ type StatusFacts struct {
 	Behind      int
 	Dirty       Dirty
 	Failed      bool
+
+	// Pinned replaces every branch comparison with OffRef (spec §7.2).
+	Pinned bool
+	OffRef bool
 }
 
 // DeriveState collapses raw observations into the single state an agent branches on, in the fixed
@@ -75,6 +83,12 @@ func DeriveState(f StatusFacts) RepoState {
 		return StateMissing
 	case !f.IsRepo:
 		return StateNotARepo
+	case f.Pinned && f.OffRef:
+		return StateOffRef
+	case f.Pinned && f.Dirty.Tracked > 0:
+		return StateDirty
+	case f.Pinned:
+		return StateClean
 	case f.Detached:
 		return StateDetached
 	case !f.HasUpstream:
@@ -96,10 +110,13 @@ func DeriveState(f StatusFacts) RepoState {
 // for no-write repos: permanent local experiments counted as "dirty" every run train the user to
 // ignore the tally (spec §7.2); the ● marker still shows on the repo's line.
 //
+// A pinned repo is not downgraded: its local changes block the next ref change, so they are
+// something to act on (spec §7.2).
+//
 // NOTE: recompute (don't map dirty->clean) so a no-write repo that is both dirty and behind still
 // counts as behind.
 func (s RepoStatus) SummaryState() RepoState {
-	if !s.NoWrite || s.State != StateDirty {
+	if !s.NoWrite || s.State != StateDirty || s.Ref != "" {
 		return s.State
 	}
 	facts := StatusFacts{
@@ -163,7 +180,7 @@ func Summarize(statuses []RepoStatus, excluded int) Summary {
 			}
 		case StateNotARepo:
 			sum.Failed++
-		case StateDetached, StateNoUpstream, StateDiverged:
+		case StateDetached, StateNoUpstream, StateDiverged, StateOffRef:
 			sum.Attention++
 		}
 	}

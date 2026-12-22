@@ -81,6 +81,9 @@ func (h *Human) repoLine(s domain.RepoStatus, width int) {
 func statusDetail(s domain.RepoStatus) string {
 	var parts []string
 
+	if s.Ref != "" && s.IsRepo && s.State != domain.StateOffRef {
+		parts = append(parts, "pinned "+s.Ref)
+	}
 	if s.Message != "" {
 		msg := s.Message
 		if s.Code != "" {
@@ -362,7 +365,7 @@ func (h *Human) List(res *app.ListResult) {
 		width = max(width, len(e.Name))
 	}
 	for _, e := range res.Repos {
-		line := fmt.Sprintf("  %s  %s", pad(e.Name, width), e.Branch)
+		line := fmt.Sprintf("  %s  %s", pad(e.Name, width), trackedBy(e))
 		if len(e.Groups) > 0 {
 			line += "  [" + strings.Join(e.Groups, ", ") + "]"
 		}
@@ -371,6 +374,14 @@ func (h *Human) List(res *app.ListResult) {
 		}
 		h.printf("%s\n", line)
 	}
+}
+
+// trackedBy is the branch column of a listing: the branch followed, or the pin.
+func trackedBy(e app.ListEntry) string {
+	if e.Ref != "" {
+		return "pinned " + e.Ref
+	}
+	return e.Branch
 }
 
 // ListNames writes one name per line, for shell loops.
@@ -391,7 +402,7 @@ func (h *Human) ListMarkdown(res *app.ListResult) {
 			write = "no-write"
 		}
 		h.printf("| %s | `%s` | %s | %s | %s | %s |\n",
-			e.Name, e.Path, e.Branch, strings.Join(e.Groups, ", "), write, e.Description)
+			e.Name, e.Path, trackedBy(e), strings.Join(e.Groups, ", "), write, e.Description)
 	}
 }
 
@@ -496,7 +507,12 @@ func (h *Human) Add(res *app.AddResult) {
 	default:
 		h.printf("added %s to %s\n", res.Repo.Name, app.ManifestName)
 	}
-	h.printf("  url:    %s\n  path:   %s\n  branch: %s\n", res.Repo.URL, res.Repo.Path, res.Repo.Branch)
+	h.printf("  url:    %s\n  path:   %s\n", res.Repo.URL, res.Repo.Path)
+	if res.Repo.Ref != "" {
+		h.printf("  ref:    %s\n", res.Repo.Ref)
+	} else {
+		h.printf("  branch: %s\n", res.Repo.Branch)
+	}
 	if !res.NoOp {
 		// The manifest is only a list; the checkout is a separate, explicit step (spec §7.9).
 		h.printf("\nnext: gits clone -r %s\n", res.Repo.Name)

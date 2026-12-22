@@ -91,7 +91,9 @@ func Observe(ctx context.Context, env *Env, g Global, m *domain.Manifest, repos 
 // pass (which can fetch across every repo) announces itself, so a stage name is opt-in.
 func observeStage(ctx context.Context, env *Env, g Global, m *domain.Manifest, repos []domain.Repo, fetch bool, stage string) []domain.RepoStatus {
 	fn := func(ctx context.Context, r domain.Repo) domain.RepoStatus {
-		return observeRepo(ctx, env, m, r, fetch)
+		// Only status passes a stage, and only status reports pins: push and commit decide from
+		// the raw branch facts.
+		return observeRepo(ctx, env, m, r, fetch, stage != "")
 	}
 	if stage == "" {
 		return mapRepos(ctx, g.Concurrency(), repos, fn, cancelledStatus)
@@ -112,7 +114,9 @@ func cancelledStatus(r domain.Repo) domain.RepoStatus {
 }
 
 // observeRepo inspects a single repo and derives its state.
-func observeRepo(ctx context.Context, env *Env, m *domain.Manifest, r domain.Repo, fetch bool) domain.RepoStatus {
+func observeRepo(
+	ctx context.Context, env *Env, m *domain.Manifest, r domain.Repo, fetch, pins bool,
+) domain.RepoStatus {
 	st := domain.RepoStatus{
 		Name:          r.Name,
 		Path:          r.EffectivePath(),
@@ -120,6 +124,10 @@ func observeRepo(ctx context.Context, env *Env, m *domain.Manifest, r domain.Rep
 		Description:   r.Description,
 		NoWrite:       r.NoWrite,
 		DefaultBranch: m.EffectiveBranch(r),
+	}
+	pinned := pins && r.Pinned()
+	if pinned {
+		st.Ref, st.DefaultBranch = r.Ref, ""
 	}
 	dir := env.Dir(r)
 
@@ -150,13 +158,20 @@ func observeRepo(ctx context.Context, env *Env, m *domain.Manifest, r domain.Rep
 	st.IsRepo = true
 
 	if fetch {
-		if err := env.Git.Fetch(ctx, dir, m.EffectiveRemote(r)); err != nil {
+		ref := ""
+		if pinned {
+			ref = r.Ref
+		}
+		if err := fetchRefs(ctx, env, dir, m.EffectiveRemote(r), ref); err != nil {
 			// CRITICAL: the caller asked for live data and could not have it; reporting stale
 			// numbers as fresh is the dishonesty §3.6 rules out. Mark failed but keep every local
 			// fact below, with a code saying whether a retry is worth attempting.
 			obs, oerr := env.Git.Status(ctx, dir)
 			if oerr == nil {
 				applyObservation(&st, m, r, obs)
+			}
+			if pinned {
+				clearBranchComparison(&st)
 			}
 			return failStatus(st, CodeOf(err), MessageOf(err), fetchHint(CodeOf(err), r.Name))
 		}
@@ -169,6 +184,10 @@ func observeRepo(ctx context.Context, env *Env, m *domain.Manifest, r domain.Rep
 	}
 	applyObservation(&st, m, r, obs)
 
+	if pinned {
+		return pinStatus(ctx, env, dir, st, obs.Head)
+	}
+
 	st.State = domain.DeriveState(domain.StatusFacts{
 		Exists:      true,
 		IsRepo:      true,
@@ -179,6 +198,42 @@ func observeRepo(ctx context.Context, env *Env, m *domain.Manifest, r domain.Rep
 		Dirty:       st.Dirty,
 	})
 	annotate(&st)
+	return st
+}
+
+// clearBranchComparison drops what a pinned repo is not judged on (spec §7.2).
+func clearBranchComparison(st *domain.RepoStatus) {
+	st.OnDefaultBranch = false
+	st.Upstream, st.Ahead, st.Behind = "", 0, 0
+}
+
+// pinStatus judges a pinned repo against its ref, from local objects only.
+func pinStatus(ctx context.Context, env *Env, dir string, st domain.RepoStatus, head string) domain.RepoStatus {
+	clearBranchComparison(&st)
+
+	target, err := resolvePin(ctx, env, dir, st.Ref)
+	if code := CodeOf(err); err != nil && code != domain.ErrRefNotFound && code != domain.ErrRefAmbiguous {
+		return failStatus(st, code, MessageOf(err), "")
+	}
+	offRef := err != nil || head != target
+
+	st.State = domain.DeriveState(domain.StatusFacts{
+		Exists: true, IsRepo: true, Dirty: st.Dirty, Pinned: true, OffRef: offRef,
+	})
+	switch {
+	case err != nil:
+		st.Code, st.Message = CodeOf(err), MessageOf(err)
+		st.Hint = "gits sync -r " + st.Name
+	case st.Dirty.Tracked > 0:
+		st.Code, st.Message = domain.ErrDirty, "modified while pinned"
+		if offRef {
+			st.Code, st.Message = domain.ErrOffRef, "not at "+st.Ref
+		}
+		st.Hint = inRepo(st.Path, "git stash")
+	case offRef:
+		st.Code, st.Message = domain.ErrOffRef, "not at "+st.Ref
+		st.Hint = "gits sync -r " + st.Name
+	}
 	return st
 }
 
@@ -213,7 +268,7 @@ func annotate(st *domain.RepoStatus) {
 		st.Code = domain.ErrDiverged
 		st.Message = "diverged from upstream"
 		st.Hint = inRepo(st.Path, "git rebase "+st.Upstream)
-	case domain.StateClean, domain.StateDirty, domain.StateAhead, domain.StateBehind,
+	case domain.StateClean, domain.StateDirty, domain.StateAhead, domain.StateBehind, domain.StateOffRef,
 		domain.StateMissing, domain.StateNotARepo, domain.StateError:
 		// Either healthy, or already annotated where the condition was detected.
 	}

@@ -48,6 +48,16 @@ type Inspector interface {
 	// (spec §7.11).
 	CountAheadBehind(ctx context.Context, dir, a, b string) (ahead, behind int, err error)
 
+	// CommitsByPrefix returns the full SHAs of local commits starting with a hex prefix. Refs are
+	// not consulted.
+	CommitsByPrefix(ctx context.Context, dir, prefix string) ([]string, error)
+
+	// IsReferenced reports whether any branch, remote-tracking branch or tag contains the commit.
+	IsReferenced(ctx context.Context, dir, sha string) (bool, error)
+
+	// PinMark returns the commit gits last detached this repo at for a `ref`, or "".
+	PinMark(ctx context.Context, dir string) (string, error)
+
 	// BranchContains names the branches containing a commit, as a hint about where a diverged pin
 	// came from.
 	BranchContains(ctx context.Context, dir, sha string) ([]string, error)
@@ -67,6 +77,19 @@ type Mutator interface {
 	// Fetch runs `git fetch --prune <remote>`.
 	Fetch(ctx context.Context, dir, remote string) error
 
+	// FetchTags fetches all tags without overwriting existing ones; a tag that moved upstream makes
+	// it return an error after the new tags are written.
+	FetchTags(ctx context.Context, dir, remote string) error
+
+	// SwitchDetach checks out a commit with a detached HEAD.
+	SwitchDetach(ctx context.Context, dir, sha string) error
+
+	// SwitchBranch checks out a branch, creating it from the remote when only that exists.
+	SwitchBranch(ctx context.Context, dir, branch string) error
+
+	// SetPinMark records the commit PinMark returns; "" removes it.
+	SetPinMark(ctx context.Context, dir, sha string) error
+
 	// MergeFFOnly fast-forwards the current branch to ref, refusing anything that would create a
 	// merge commit. gits never resolves conflicts on the user's behalf.
 	MergeFFOnly(ctx context.Context, dir, ref string) error
@@ -75,7 +98,8 @@ type Mutator interface {
 	// match the gitlinks that were just fast-forwarded.
 	SubmoduleUpdate(ctx context.Context, dir string) error
 
-	// Clone clones url into dir at the given branch, then optionally initialises submodules.
+	// Clone clones url into dir at the given branch (the remote's default when empty), then
+	// optionally initialises submodules.
 	Clone(ctx context.Context, url, dir, branch string, withSubmodules bool) error
 
 	// Commit commits pending changes and returns the new commit's short SHA. When addUntracked is
@@ -149,6 +173,9 @@ type FS interface {
 	// scratch files). The manifest itself goes through ManifestStore instead.
 	ReadFile(path string) ([]byte, error)
 	WriteFile(path string, data []byte) error
+
+	// RemoveAll deletes a directory tree. Only for a checkout gits has just created.
+	RemoveAll(path string) error
 }
 
 // ManifestStore reads and writes the workspace manifest.

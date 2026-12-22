@@ -100,6 +100,8 @@ func retryHint(code domain.ErrCode, name string) string {
 		return "retry with a longer --timeout"
 	case domain.ErrHookFailed:
 		return "cd " + name + " and fix what the hook reported"
+	case domain.ErrRefNotFound, domain.ErrRefAmbiguous:
+		return "fix ref for " + name + " in " + ManifestName
 	default:
 		return ""
 	}

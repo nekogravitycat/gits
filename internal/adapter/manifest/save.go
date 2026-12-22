@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"gopkg.in/yaml.v3"
 
@@ -96,6 +97,9 @@ func writeEntryText(b *bytes.Buffer, r domain.Repo) {
 	if r.Branch != "" {
 		fmt.Fprintf(b, "    branch: %s\n", r.Branch)
 	}
+	if r.Ref != "" {
+		fmt.Fprintf(b, "    ref: %s\n", r.Ref)
+	}
 	if r.Remote != "" {
 		fmt.Fprintf(b, "    remote: %s\n", r.Remote)
 	}
@@ -154,6 +158,9 @@ func (s *Store) AddRepo(workspace string, repo domain.Repo, update bool) (app.Wr
 	}
 
 	entry := buildEntryNode(repo)
+	if repo.Ref != "" {
+		requireVersion(root, domain.RefSchemaVersion)
+	}
 
 	if idx := indexOfName(repos, repo.Name); idx >= 0 {
 		if !update {
@@ -180,6 +187,19 @@ func (s *Store) AddRepo(workspace string, repo domain.Repo, update bool) (app.Wr
 		return app.Written{}, err
 	}
 	return app.Written{Added: true}, nil
+}
+
+// requireVersion raises the manifest's declared version to at least want, keeping its comments.
+func requireVersion(root *yaml.Node, want int) {
+	v := field(root, "version")
+	if v == nil {
+		return // a missing version is a validation error that load already reports
+	}
+	var have int
+	if err := v.Decode(&have); err != nil || have >= want {
+		return
+	}
+	v.Value = strconv.Itoa(want)
 }
 
 // insertionPoint returns the index where name belongs, keeping the sequence ordered by
@@ -219,6 +239,9 @@ func buildEntryNode(r domain.Repo) *yaml.Node {
 	put("url", r.URL)
 	if r.Branch != "" {
 		put("branch", r.Branch)
+	}
+	if r.Ref != "" {
+		put("ref", r.Ref)
 	}
 	if r.Remote != "" {
 		put("remote", r.Remote)

@@ -28,7 +28,7 @@ import (
 var (
 	rootKeyOrder     = []string{"version", "defaults", "repos"}
 	defaultsKeyOrder = []string{"remote", "branch"}
-	entryKeyOrder    = []string{"name", "path", "url", "branch", "remote", "groups", "no-write", "description"}
+	entryKeyOrder    = []string{"name", "path", "url", "branch", "ref", "remote", "groups", "no-write", "description"}
 
 	localRootKeyOrder = []string{"version", "overrides"}
 	overrideKeyOrder  = []string{"name", "path", "disabled", "no-write"}

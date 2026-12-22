@@ -13,14 +13,16 @@ const (
 	StateDiverged   RepoState = "diverged"
 	StateDetached   RepoState = "detached"
 	StateNoUpstream RepoState = "no-upstream"
-	StateMissing    RepoState = "missing"
-	StateNotARepo   RepoState = "not-a-repo"
-	StateError      RepoState = "error"
+	// StateOffRef: a pinned repo that is not at its ref, or whose ref cannot be resolved.
+	StateOffRef   RepoState = "off-ref"
+	StateMissing  RepoState = "missing"
+	StateNotARepo RepoState = "not-a-repo"
+	StateError    RepoState = "error"
 )
 
 // statePriority orders states most-urgent to least, per the fixed §6.5 ordering:
 //
-//	error > not-a-repo > missing > detached > no-upstream > diverged > dirty > behind > ahead > clean
+//	error > not-a-repo > missing > detached > no-upstream > off-ref > diverged > dirty > behind > ahead > clean
 //
 // CRITICAL: a repo is routinely both dirty and behind; this must pick deterministically or two
 // machines report the same repo differently.
@@ -30,6 +32,7 @@ var statePriority = map[RepoState]int{
 	StateMissing:    80,
 	StateDetached:   70,
 	StateNoUpstream: 60,
+	StateOffRef:     55,
 	StateDiverged:   50,
 	StateDirty:      40,
 	StateBehind:     30,
